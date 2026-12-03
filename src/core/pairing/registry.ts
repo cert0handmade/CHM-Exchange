@@ -95,7 +95,11 @@ export async function createSignedDeviceRegistrySnapshot(params: {
     'sequence',
   );
 
-  // Deduplicate & verify every included certificate and revocation belongs to ownerPublicKey
+  // Deduplicate & verify every included certificate and revocation belongs to ownerPublicKey.
+  // The registry keys devices by `deviceId`, so two certificates that claim the same
+  // deviceId with different device public keys cannot both be represented: silently
+  // keeping the last one would drop the other device (and could re-associate its
+  // revocation notice with the wrong key). Fail closed instead.
   const certMap = new Map<string, SignedEnrollmentCertificate>();
   for (const cert of params.certificates) {
     const verified = decodeAndVerifyEnrollmentCertificateBytes(cert.envelopeBytes);
@@ -103,6 +107,17 @@ export async function createSignedDeviceRegistrySnapshot(params: {
       throw new ChmExchangeError(
         'OWNER_MISMATCH',
         'Cannot export certificate issued by a different Owner public key',
+      );
+    }
+    const existing = certMap.get(verified.payload.deviceIdHex);
+    if (
+      existing &&
+      !constantTimeEqual(existing.payload.devicePublicKey, verified.payload.devicePublicKey)
+    ) {
+      throw new ChmExchangeError(
+        'DUPLICATE_DEVICE_ID',
+        `Conflicting device public keys for deviceId ${verified.payload.deviceIdHex}; ` +
+          'refusing to export a registry that would conflate two distinct devices',
       );
     }
     certMap.set(verified.payload.deviceIdHex, verified);
@@ -410,11 +425,34 @@ export function reconcileRegistrySnapshotImport(params: {
   existingEntries: PairedDeviceRegistryEntry[];
   trustedOwnerPublicKeys?: ReadonlyArray<Uint8Array | string>;
   expectedOwnerPublicKey?: Uint8Array | string;
+  /**
+   * Highest signed snapshot `sequence` this device has already accepted (0/omitted
+   * when none has been imported yet). Snapshots are owner-signed and carry a
+   * monotonic sequence; supplying the high-water mark makes a rollback to an older
+   * owner-signed snapshot fail closed instead of silently reviving removed state.
+   */
+  lastAcceptedSequence?: number;
 }): VerifiedRegistryReconciliationResult {
   const snapshot = decodeAndVerifyDeviceRegistryInput(params.input);
   const errors: string[] = [];
   const warnings: string[] = [];
   const rejectedStaleOrConflicting: string[] = [];
+
+  if (params.lastAcceptedSequence !== undefined) {
+    const lastAccepted = assertSafeIntegerInRange(
+      params.lastAcceptedSequence,
+      0,
+      Number.MAX_SAFE_INTEGER,
+      'lastAcceptedSequence',
+    );
+    if (snapshot.payload.sequence < lastAccepted) {
+      throw new ChmExchangeError(
+        'STALE_REGISTRY_SNAPSHOT',
+        `Registry snapshot sequence ${snapshot.payload.sequence} is older than the last accepted ` +
+          `sequence ${lastAccepted}; refusing to roll back signed registry state`,
+      );
+    }
+  }
 
   if (params.expectedOwnerPublicKey !== undefined) {
     const expected = assertStrictEd25519PublicKey(

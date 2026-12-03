@@ -40,6 +40,7 @@ import {
   MAX_PAIRING_QR_URL_CHARS,
   MAX_PAIRING_TOKEN_CHARS,
   MAX_PAIRING_TTL_SECONDS,
+  MAX_REGISTRY_EXPORT_BYTES,
   OWNER_TARGET_KIND,
   PAIRING_ENVELOPE_KIND,
   PAIRING_NONCE_BYTES,
@@ -548,7 +549,11 @@ export async function createSignedEnrollmentCertificate(params: {
     );
   }
 
-  const nowUnix = params.nowUnix ?? params.issuedAt ?? Math.floor(Date.now() / 1000);
+  // `issuedAt` is signed request/certificate metadata and may legitimately be
+  // backdated (deterministic fixtures, clock sync). It must never be used as the
+  // "current time" source: doing so silently disables the request-expiry gate and
+  // lets an already expired pairing request be approved.
+  const nowUnix = params.nowUnix ?? Math.floor(Date.now() / 1000);
   const clockSkew = params.clockSkewSeconds ?? DEFAULT_CLOCK_SKEW_SECONDS;
   if (nowUnix > verifiedRequest.payload.expiresAt) {
     throw new ChmExchangeError('PAIRING_REQUEST_EXPIRED', 'Cannot approve an expired pairing request');
@@ -1171,9 +1176,28 @@ export function encodeDeviceRevocationUrl(
 
 export function parsePairingQrInput(rawInput: string | Uint8Array): ParsedPairingQrArtifact {
   if (rawInput instanceof Uint8Array) {
+    // Bound the input before CBOR decoding. Registry snapshots are the largest
+    // legal artifact, so anything above that cap cannot be a valid pairing object
+    // and must not be decoded (or returned unverified) in the first place.
+    if (rawInput.length > MAX_REGISTRY_EXPORT_BYTES) {
+      throw new ChmExchangeError(
+        'PAYLOAD_TOO_LARGE',
+        `Binary pairing artifact (${rawInput.length} bytes) exceeds maximum ${MAX_REGISTRY_EXPORT_BYTES} bytes`,
+      );
+    }
     const outer = decodeCanonicalCbor(rawInput, 'binary pairing artifact');
     if (!Array.isArray(outer) || outer.length !== 5) {
       throw new ChmExchangeError('INVALID_PAIRING_ENVELOPE', 'Malformed pairing CBOR envelope');
+    }
+    const [version, protocolId] = outer;
+    if (version !== CHM_DEVICE_PAIRING_VERSION) {
+      throw new UnsupportedPairingVersionError(version);
+    }
+    if (protocolId !== CHM_DEVICE_PAIRING_PROTOCOL_ID) {
+      throw new ChmExchangeError(
+        'UNSUPPORTED_PAIRING_PROTOCOL',
+        `Unsupported pairing protocol identifier: ${String(protocolId)}`,
+      );
     }
     const kind = outer[2];
     if (kind === PAIRING_ENVELOPE_KIND.REQUEST) {

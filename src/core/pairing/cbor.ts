@@ -34,7 +34,20 @@ export function decodeCanonicalCbor(bytes: Uint8Array, label = 'CBOR payload'): 
       `${label} could not be strictly CBOR-decoded: ${err instanceof Error ? err.message : 'invalid CBOR'}`,
     );
   }
-  const reEncoded = cborEncode(decoded, rfc8949EncodeOptions);
+  // The canonicality decision is made by re-encoding with the RFC 8949 encoder.
+  // That step can throw for otherwise-decodable input (e.g. duplicate byte-string
+  // map keys, which the decoder cannot deduplicate because it compares object
+  // identity). It must surface as a typed ChmExchangeError like every other
+  // malformed-input path, never as a raw Error escaping to callers.
+  let reEncoded: Uint8Array;
+  try {
+    reEncoded = cborEncode(decoded, rfc8949EncodeOptions);
+  } catch (err) {
+    throw new ChmExchangeError(
+      'NON_CANONICAL_CBOR',
+      `${label} cannot be canonically re-encoded: ${err instanceof Error ? err.message : 'invalid CBOR value'}`,
+    );
+  }
   if (!constantTimeEqual(reEncoded, bytes)) {
     throw new ChmExchangeError(
       'NON_CANONICAL_CBOR',
