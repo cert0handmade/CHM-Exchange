@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent, ReactNode } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   DEFAULT_EXCHANGE_BASE_URL,
@@ -11,16 +11,27 @@ import { utf8ByteLength } from '../core/encoding.js';
 import { encodeExchangeUrl, parsePublicKeyExchangeInput } from '../core/exchangeUrl.js';
 import { decodeQrFromImageBytes, renderExchangeQrPng } from '../core/qr.js';
 import type {
-  ChmExchangeHostAdapter,
   HostSigningIdentity,
   HostTrustedKey,
   VerifiedPublicKeyImport,
 } from '../core/types.js';
 import { stripToPublicHostIdentity } from '../core/validation.js';
 import { getExchangeMessages } from '../i18n/index.js';
-import type { ChmExchangeLocale, DeepPartialMessages } from '../i18n/index.js';
 import { QrCameraScanner } from './QrCameraScanner.js';
 import { QrCodeDisplay } from './QrCodeDisplay.js';
+import {
+  downloadBlob,
+  extractHashKeyFragment,
+  safeFileSlug,
+  tryInspectInitial,
+} from './exchangeHelpers.js';
+import type {
+  ChmExchangeTheme,
+  ChmExchangeViewProps,
+  ExchangeTab,
+  ReceiveInputMode,
+} from './exchangeHelpers.js';
+export type { ChmExchangeTheme, ChmExchangeViewProps, ExchangeTab };
 import {
   CameraIcon,
   CheckIcon,
@@ -35,82 +46,6 @@ import {
   UploadIcon,
   UsersIcon,
 } from './icons.js';
-
-export type ExchangeTab = 'share' | 'receive' | 'trusted';
-type ReceiveInputMode = 'paste' | 'qr-image' | 'camera' | 'json-file';
-
-export interface ChmExchangeTheme {
-  panelBg?: string;
-  cardBg?: string;
-  inputBg?: string;
-  border?: string;
-  borderStrong?: string;
-  text?: string;
-  textMuted?: string;
-  accent?: string;
-  sky?: string;
-  emerald?: string;
-  amber?: string;
-  rose?: string;
-  radiusLg?: string;
-  radiusMd?: string;
-  fontMono?: string;
-}
-
-export interface ChmExchangeViewProps {
-  adapter: ChmExchangeHostAdapter;
-  exchangeBaseUrl?: string;
-  locale?: ChmExchangeLocale;
-  messages?: DeepPartialMessages;
-  theme?: ChmExchangeTheme;
-  className?: string;
-  initialTab?: ExchangeTab;
-  initialIdentityId?: string;
-  initialInspectInput?: string;
-  emptyIdentitiesAction?: ReactNode;
-  onTrustChanged?: (trustedKeys: HostTrustedKey[]) => void;
-}
-
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-function safeFileSlug(value: string | undefined, fallback: string): string {
-  const cleaned = (value ?? '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase();
-  return cleaned || fallback;
-}
-
-function extractHashKeyFragment(): string | null {
-  if (typeof window === 'undefined') return null;
-  const hash = window.location.hash;
-  if (!hash || !hash.includes('key=')) return null;
-  return hash;
-}
-
-function tryInspectInitial(raw: string | null): {
-  inspected: VerifiedPublicKeyImport | null;
-  error: string | null;
-} {
-  if (!raw) return { inspected: null, error: null };
-  try {
-    return { inspected: parsePublicKeyExchangeInput(raw), error: null };
-  } catch (err) {
-    return {
-      inspected: null,
-      error: err instanceof Error ? err.message : 'Invalid public-key exchange input',
-    };
-  }
-}
 
 export function ChmExchangeView({
   adapter,

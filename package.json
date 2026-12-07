@@ -34,11 +34,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yomiplush/CHM-Exchange.git"
+    "url": "git+https://github.com/cert0handmade/CHM-Exchange.git"
   },
-  "homepage": "https://github.com/yomiplush/CHM-Exchange#readme",
+  "homepage": "https://github.com/cert0handmade/CHM-Exchange#readme",
   "bugs": {
-    "url": "https://github.com/yomiplush/CHM-Exchange/issues"
+    "url": "https://github.com/cert0handmade/CHM-Exchange/issues"
   },
   "keywords": [
     "ed25519",
